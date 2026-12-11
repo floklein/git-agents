@@ -2404,8 +2404,17 @@ describe("a clone with core.symlinks=false", () => {
     await fullSync(a);
   }
 
+  // Off Windows the clone already checked links out as links, so check them
+  // out again as the plain files Git for Windows would have written.
   function withoutSymlinks(deps: InternalDeps): InternalDeps {
-    execFileSync("git", ["-C", deps.configDir, "config", "core.symlinks", "false"]);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", deps.configDir, ...args], { encoding: "utf8" });
+    git("config", "core.symlinks", "false");
+    const links = git("ls-files", "-s", "-z")
+      .split("\0")
+      .flatMap((entry) => /^120000 \S+ 0\t(.+)$/s.exec(entry)?.[1] ?? []);
+    for (const path of links) rmSync(at(deps.configDir, path));
+    if (links.length > 0) git("checkout", "--", ...links);
     return deps;
   }
 
