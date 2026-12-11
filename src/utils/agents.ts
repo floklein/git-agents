@@ -301,7 +301,7 @@ function assertNoSelfContainingDirectoryLinks(rootPath: string): void {
   visit(rootPath);
 }
 
-function assertSafeSyncPath(basePath: string, targetPath: string): void {
+export function assertSafeSyncPath(basePath: string, targetPath: string): void {
   const base = resolve(basePath);
   const target = resolve(targetPath);
   const pathFromBase = relative(base, target);

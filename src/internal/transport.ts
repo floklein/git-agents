@@ -34,6 +34,7 @@ import {
 } from "../utils/excludes";
 import { InternalCommandError, invalidInputError } from "./errors";
 import { NUL, git, isInWorktreeOrTracked, requireClone } from "./git";
+import { restoreCloneSymlinks } from "./cloneSymlinks";
 import {
   applyResolution,
   autoResolveConflicts,
@@ -482,6 +483,9 @@ export async function runTransportBegin(
     ? baseAndRemote.base
     : [...BUILT_IN_HARNESSES];
 
+  // Before mirroring: a link git checked out as a plain file must not be
+  // carried home, nor sent back, as that file.
+  await restoreCloneSymlinks(deps.configDir, deps.homeDir, syncPaths);
   const excluded = await dropExcludedFromClone(deps.configDir, syncPaths, excludes);
   const outgoing = mirrorChanged(deps, "outgoing", syncPaths, excludes);
   const outgoingSize = changedPathSize(

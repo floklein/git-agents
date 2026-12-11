@@ -2372,3 +2372,105 @@ describe("transport with excludes", () => {
     });
   }, 30000);
 });
+
+// Symlink creation needs Developer Mode or elevation on Windows.
+const canSymlink = (() => {
+  const probe = join(makeTmpDir("ga-symlink-probe"), "link");
+  try {
+    symlinkSync("target", probe);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+// Git for Windows clones with core.symlinks=false unless symlinks were enabled
+// at install: git then checks a synced link out as a plain file holding its
+// target, and that file would be mirrored home in place of the link.
+describe("a clone with core.symlinks=false", () => {
+  const LINK = ".claude/skills/gcloud";
+  const TARGET = "../../.agents/skills/gcloud";
+  const at = (root: string, path: string) => join(root, ...path.split("/"));
+  // Windows reports link targets with backslashes.
+  const linkAt = (root: string, path: string) =>
+    readlinkSync(at(root, path)).replaceAll("\\", "/");
+
+  async function remoteWithLink(bare: string): Promise<void> {
+    const a = makeMachine(bare);
+    // The target is left out on purpose: Windows snapshots follow a link that
+    // resolves, which is not what these tests are about.
+    mkdirSync(at(a.homeDir, ".claude/skills"), { recursive: true });
+    symlinkSync(TARGET, at(a.homeDir, LINK));
+    await fullSync(a);
+  }
+
+  function withoutSymlinks(deps: InternalDeps): InternalDeps {
+    execFileSync("git", ["-C", deps.configDir, "config", "core.symlinks", "false"]);
+    return deps;
+  }
+
+  it.skipIf(!canSymlink)(
+    "brings a synced link home as a link",
+    async () => {
+      const bare = makeBare();
+      await remoteWithLink(bare);
+      const b = withoutSymlinks(makeMachine(bare));
+
+      await fullSync(b);
+
+      expect(lstatSync(at(b.homeDir, LINK)).isSymbolicLink()).toBe(true);
+      expect(linkAt(b.homeDir, LINK)).toBe(TARGET);
+    },
+    60000,
+  );
+
+  it.skipIf(!canSymlink)(
+    "restores a link an earlier sync left as a plain file, and sends nothing back",
+    async () => {
+      const bare = makeBare();
+      await remoteWithLink(bare);
+      const b = withoutSymlinks(makeMachine(bare));
+      // The state an earlier version left behind: the clone and the home
+      // directory both hold the link as a file containing its target.
+      execFileSync("git", ["-C", b.configDir, "pull", "-q", "origin", "main"]);
+      expect(lstatSync(at(b.configDir, LINK)).isFile()).toBe(true);
+      mkdirSync(at(b.homeDir, ".claude/skills"), { recursive: true });
+      writeFileSync(at(b.homeDir, LINK), TARGET);
+
+      const begin = await runTransportBegin(b);
+
+      expect(begin.state).toBe("clean");
+      if (begin.state !== "clean") return;
+      expect(begin.outgoing.map(({ path }) => path)).not.toContain(".claude/skills");
+      expect(linkAt(b.homeDir, LINK)).toBe(TARGET);
+      expect(linkAt(b.configDir, LINK)).toBe(TARGET);
+      await runTransportCommit(b, undefined);
+      const tracked = execFileSync(
+        "git",
+        ["-C", b.configDir, "ls-files", "-s", "--", LINK],
+        { encoding: "utf8" },
+      );
+      expect(tracked).toMatch(/^120000 /);
+    },
+    60000,
+  );
+
+  it.skipIf(!canSymlink)(
+    "leaves a plain file alone when its content is not the link's target",
+    async () => {
+      const bare = makeBare();
+      await remoteWithLink(bare);
+      const b = withoutSymlinks(makeMachine(bare));
+      execFileSync("git", ["-C", b.configDir, "pull", "-q", "origin", "main"]);
+      mkdirSync(at(b.homeDir, ".claude/skills"), { recursive: true });
+      writeFileSync(at(b.homeDir, LINK), "my own notes\n");
+
+      await runTransportBegin(b);
+
+      expect(lstatSync(at(b.homeDir, LINK)).isFile()).toBe(true);
+      expect(readHome(b, LINK)).toBe("my own notes\n");
+      await runTransportAbort(b);
+    },
+    60000,
+  );
+});
