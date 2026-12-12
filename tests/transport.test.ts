@@ -2397,8 +2397,6 @@ describe("a clone with core.symlinks=false", () => {
 
   async function remoteWithLink(bare: string): Promise<void> {
     const a = makeMachine(bare);
-    // The target is left out on purpose: Windows snapshots follow a link that
-    // resolves, which is not what these tests are about.
     mkdirSync(at(a.homeDir, ".claude/skills"), { recursive: true });
     symlinkSync(TARGET, at(a.homeDir, LINK));
     await fullSync(a);
