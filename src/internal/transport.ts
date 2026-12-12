@@ -897,9 +897,13 @@ export async function runTransportCommit(
         error.includes("non-fast-forward") ||
         error.includes("fetch first");
       if (rejected) {
+        // The clone holds the merge, but the home directory still holds what
+        // it held at begin: a retry's begin would mirror that stale state in
+        // as local edits. Roll the whole sync back instead.
+        await runTransportAbort(deps);
         throw new InternalCommandError(
           "push-rejected",
-          "Origin advanced since transport-begin. Run transport-begin again to merge the new changes, then transport-commit.",
+          "Origin advanced since transport-begin. The sync was rolled back: nothing was pushed or written home. Run transport-begin again to merge the new changes (any conflicts need settling again), then transport-commit.",
         );
       }
       throw new InternalCommandError(
