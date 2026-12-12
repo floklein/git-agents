@@ -39,7 +39,12 @@ function hashPath(
   exclude?: PathFilter,
 ): void {
   const linkStat = lstatSync(path);
-  const directoryLinkTarget = windowsDirectoryLinkTarget(path, linkStat);
+  // A nested relative link is copied as a link, so it is hashed as one; only
+  // absolute ones (junctions among them) are copied as their content.
+  const directoryLinkTarget =
+    path !== root && linkStat.isSymbolicLink() && !isAbsolute(readlinkSync(path))
+      ? null
+      : windowsDirectoryLinkTarget(path, linkStat);
   const stat = followDirectoryLink || directoryLinkTarget
     ? statSync(path)
     : linkStat;

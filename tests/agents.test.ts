@@ -22,6 +22,19 @@ import {
 
 const tmpDirs: string[] = [];
 
+// Symlink creation needs Developer Mode or elevation on Windows.
+const canSymlink = (() => {
+  const probe = join(mkdtempSync(join(tmpdir(), "git-agents-probe-")), "link");
+  try {
+    symlinkSync("target", probe);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dirname(probe), { recursive: true, force: true });
+  }
+})();
+
 function useTmp(): string {
   const dir = mkdtempSync(join(tmpdir(), "git-agents-test-"));
   tmpDirs.push(dir);
@@ -350,6 +363,35 @@ describe("mirrorSyncPath", () => {
       expect(
         readFileSync(join(destination, "shared", "SKILL.md"), "utf8"),
       ).toBe("shared instructions");
+      expect(
+        compareSyncPathSnapshots(
+          requiredSnapshot(source),
+          requiredSnapshot(destination),
+        ),
+      ).toBe("unchanged");
+    },
+  );
+
+  // A relative directory symlink is copied as a link, so from the destination
+  // it points somewhere else. Following it on one side only would read as the
+  // source changing mid-sync.
+  it.skipIf(!canSymlink)(
+    "keeps a nested relative directory symlink as a link, wherever it resolves",
+    () => {
+      const root = useTmp();
+      const sourceBase = join(root, "source");
+      const destinationBase = join(root, "destination");
+      const source = join(sourceBase, "skills");
+      const destination = join(destinationBase, "skills");
+      writeFixture(join(sourceBase, "shared", "SKILL.md"), "new");
+      writeFixture(join(destinationBase, "shared", "SKILL.md"), "old");
+      mkdirSync(source, { recursive: true });
+      symlinkSync(join("..", "shared"), join(source, "shared"), "dir");
+
+      mirrorSyncPath(source, destination, sourceBase, destinationBase);
+
+      expect(lstatSync(join(destination, "shared")).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(join(destination, "shared"))).toBe(join("..", "shared"));
       expect(
         compareSyncPathSnapshots(
           requiredSnapshot(source),
