@@ -2481,3 +2481,55 @@ describe("a clone with core.symlinks=false", () => {
     60000,
   );
 });
+
+// A rejected push leaves the home directory as it was, while the clone holds
+// the merge. The retry must not read that stale home as local edits.
+describe("a retry after push-rejected", () => {
+  const SHARED = ".claude/CLAUDE.md";
+  const MINE = ".codex/AGENTS.md";
+
+  // B synced v0, then a1 lands, B begins, and a2 lands before B commits.
+  async function rejectedOnB(bChangesToo: boolean) {
+    const bare = makeBare();
+    const a = makeMachine(bare);
+    const b = makeMachine(bare);
+    writeHome(a, SHARED, "v0\n");
+    await fullSync(a);
+    await fullSync(b);
+    writeHome(a, SHARED, "a1\n");
+    await fullSync(a);
+    if (bChangesToo) writeHome(b, MINE, "from b\n");
+    expect((await runTransportBegin(b)).state).toBe("clean");
+    writeHome(a, SHARED, "a2\n");
+    await fullSync(a);
+    await expectCode(runTransportCommit(b, undefined), "push-rejected");
+    return { a, b };
+  }
+
+  it("does not send the stale home back", async () => {
+    const { a, b } = await rejectedOnB(false);
+    expect(readHome(b, SHARED)).toBe("v0\n");
+
+    const retry = await runTransportBegin(b);
+
+    expect(retry.state).toBe("clean");
+    expect(retry.outgoing).toEqual([]);
+    await runTransportCommit(b, undefined);
+    expect(readHome(b, SHARED)).toBe("a2\n");
+    await fullSync(a);
+    expect(readHome(a, SHARED)).toBe("a2\n");
+  }, 60000);
+
+  it("still sends this machine's own changes", async () => {
+    const { a, b } = await rejectedOnB(true);
+
+    const retry = await runTransportBegin(b);
+
+    expect(retry.state).toBe("clean");
+    expect(retry.outgoing.map(({ path }) => path)).toEqual([MINE]);
+    await runTransportCommit(b, undefined);
+    await fullSync(a);
+    expect(readHome(a, SHARED)).toBe("a2\n");
+    expect(readHome(a, MINE)).toBe("from b\n");
+  }, 60000);
+});
